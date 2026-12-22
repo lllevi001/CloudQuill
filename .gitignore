@@ -1,0 +1,45 @@
+# Local configuration and signing material
+local.properties
+keystore.properties
+signing/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pass
+*.pem
+*.key
+.env
+.env.*
+
+# Android and Go build outputs
+/build/
+/out/
+/output/
+/lib/arm64-v8a/
+.gradle/
+.cxx/
+*.apk
+*.aab
+*.idsig
+*.apks
+*.so
+*.dex
+*.class
+*.zip
+
+# Local tests, credentials and runtime state
+*.log
+*.db
+*.db-*
+*.sqlite*
+session.json
+cookies.json
+rclone.conf
+__pycache__/
+*.pyc
+
+# IDE and operating system files
+.idea/
+*.iml
+.DS_Store
