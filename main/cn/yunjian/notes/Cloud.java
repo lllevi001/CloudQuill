@@ -39,7 +39,7 @@ final class Cloud {
             case "local":return "请选择手机内部存储中的文件夹，建议使用 Documents。";
             case "key":return "无法读取加密会话，请重新登录。";
             case "busy":return "上次同步未完成，可点「立即同步」继续。";
-            case "cancel":return "本次同步已停止，已下载的笔记保留。";
+            case "cancel":return "本次同步已停止，已下载的文件保留。";
             case "wait":return "等待非计费网络。需要时可以手动同步。";
             case "issues":return "部分文件已跳过，手机上的改动会保留。";
             case "schedule":return "系统未接受定时任务，请检查后台限制后重新开启。";
@@ -106,6 +106,17 @@ final class Cloud {
         }catch(Exception e){throw new Failure("key");}
         JSONObject updated=call(c,"connect","Session",s).getJSONObject("session");
         save(c,updated);
+    }
+    static JSONObject folders(Context c,String parent,boolean reconnect)throws Exception{
+        if(!reconnect){
+            try{return call(c,"folders","ID",parent);}
+            catch(Failure e){
+                // A scheduled sync can close the shared connection between two taps.
+                if(!e.code.equals("expired"))throw e;
+            }
+        }
+        connect(c);
+        return call(c,"folders","ID",parent);
     }
     static void reset(Context c, boolean logout) {
         try{call(c,"reset");}catch(Exception ignored){}

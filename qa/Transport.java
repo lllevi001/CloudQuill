@@ -20,14 +20,35 @@ final class Transport {
      case "connect":
         if(!"test-only".equals(q.getJSONObject("Session").getString("Trust"))||rev.equals("expired"))return out.put("error","expired");
         return out.put("session",q.getJSONObject("Session"));
-     case "vaults":return out.put("items",new JSONArray().put(new JSONObject().put("name","笔记").put("id","main")).put(new JSONObject().put("name","阅读摘录").put("id","read")));
+     case "folders":
      case "list":
         JSONArray rows=new JSONArray();
-        if(q.getString("ID").equals("sub")) rows.put(entry("灵感.base","a",rev)).put(entry("画板.canvas","b",rev));
-        else {
-          rows.put(new JSONObject().put("id","sub").put("dir",true).put("name","归档"));
-          rows.put(entry("你好.md","hello",rev)).put(entry("会议记录.md","meeting",rev));
-          if(!rev.equals("3")) rows.put(entry("手记.md","journal",rev));
+        String id=q.getString("ID");
+        switch(id){
+          case "":
+            rows.put(folder("工作","work")).put(folder("个人","personal")).put(folder("Obsidian","app"));
+            break;
+          case "work":
+            rows.put(folder("资料","docs")).put(folder("空文件夹","empty")).put(entry("计划.txt","plan",rev));
+            break;
+          case "personal":rows.put(folder("资料","private"));break;
+          case "docs":rows.put(folder("归档","archive")).put(entry("清单.csv","sheet",rev));break;
+          case "archive":rows.put(entry("说明.txt","info",rev));break;
+          case "private":rows.put(entry("旅行.txt","trip",rev));break;
+          case "empty":break;
+          case "app":rows.put(folder("笔记","main")).put(folder("阅读摘录","read"));break;
+          case "main":
+          case "read":
+            rows.put(folder("归档",id+"-sub"));
+            rows.put(entry("你好.md","hello",rev)).put(entry("会议记录.md","meeting",rev));
+            if(!rev.equals("3"))rows.put(entry("手记.md","journal",rev));
+            break;
+          case "main-sub":
+          case "read-sub":rows.put(entry("灵感.base","a",rev)).put(entry("画板.canvas","b",rev));break;
+          default:return out.put("error","partial");
+        }
+        if(op.equals("folders")){
+          for(int i=rows.length()-1;i>=0;i--)if(!rows.getJSONObject(i).optBoolean("dir"))rows.remove(i);
         }
         return out.put("items",rows);
      case "get":
@@ -37,6 +58,9 @@ final class Transport {
     return out;
  }
  static byte[] body(String id,String rev){return ("# Example "+id+" "+rev+"\n").getBytes(StandardCharsets.UTF_8);}
+ static JSONObject folder(String name,String id)throws Exception {
+    return new JSONObject().put("name",name).put("id",id).put("dir",true);
+ }
  static JSONObject entry(String name,String id,String rev)throws Exception {
     return new JSONObject().put("id",id).put("name",name).put("version",id+rev).put("size",body(id,rev).length);
  }

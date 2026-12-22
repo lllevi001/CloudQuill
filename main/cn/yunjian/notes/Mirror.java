@@ -47,7 +47,7 @@ final class Mirror {
         if(tree.isEmpty())return;
         try{c.getContentResolver().releasePersistableUriPermission(Uri.parse(tree),3);}catch(Exception ignored){}
     }
-    static void bind(Context c,Uri tree,String id,String name)throws Exception{
+    static void bind(Context c,Uri tree,String id,String name,String cloudPath)throws Exception{
         if(id.isEmpty()||!valid(name))throw new Cloud.Failure("partial");
         if(!AUTH.equals(tree.getAuthority())||!DocumentsContract.isTreeUri(tree))throw new Cloud.Failure("local");
         String parent=DocumentsContract.getTreeDocumentId(tree);
@@ -67,7 +67,7 @@ final class Mirror {
             if(dst==null)throw new Cloud.Failure("storage");
             String relative=DocumentsContract.getDocumentId(dst).substring("primary:".length());
             if(!p.edit().putString("id",id).putString("name",name).putString("tree",tree.toString()).putString("dest",dst.toString())
-                .putString("relative",relative).putBoolean("auto",true).remove("result").remove("details").remove("last")
+                .putString("cloudPath",cloudPath).putString("relative",relative).putBoolean("auto",true).remove("result").remove("details").remove("last")
                 .remove("lastOK").remove("counts").remove("repick").remove("reselect").commit())throw new Cloud.Failure("storage");
         }catch(Exception e){if(!old.equals(tree.toString()))release(c,tree.toString());throw e;}
         if(!old.equals(tree.toString()))release(c,old);

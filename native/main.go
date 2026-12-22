@@ -180,30 +180,20 @@ func normalize(it *api.DriveItem) string {
 		return r
 	}, it.FullName()))
 }
-func vaults(ctx context.Context) result {
-	top, e := entries(ctx, "FOLDER::com.apple.CloudDocs::root")
+func folders(ctx context.Context, id string) result {
+	if id == "" {
+		id = "FOLDER::com.apple.CloudDocs::root"
+	}
+	rows, e := entries(ctx, id)
 	if e != nil {
 		return problem(e)
 	}
 	list := []result{}
-	for _, a := range top {
-		if a == nil || !a.IsFolder() {
+	for _, it := range rows {
+		if it == nil || !it.IsFolder() || strings.HasPrefix(it.Name, ".") {
 			continue
 		}
-		nm := strings.ToLower(a.FullName())
-		if nm != "obsidian" && nm != "icloud.md.obsidian" && nm != "icloud~md~obsidian" && !strings.Contains(strings.ToLower(a.Drivewsid), "md.obsidian") {
-			continue
-		}
-		children, e := entries(ctx, a.Drivewsid)
-		if e != nil {
-			return problem(e)
-		}
-		for _, v := range children {
-			if v == nil || !v.IsFolder() || strings.HasPrefix(v.Name, ".") {
-				continue
-			}
-			list = append(list, result{"name": normalize(v), "id": v.Drivewsid})
-		}
+		list = append(list, result{"name": norm.NFC.String(it.FullName()), "id": it.Drivewsid})
 	}
 	return result{"items": list}
 }
@@ -300,8 +290,8 @@ func dispatch(q request) result {
 		return problem(expired)
 	}
 	switch q.Op {
-	case "vaults":
-		return vaults(ctx)
+	case "folders":
+		return folders(ctx, q.ID)
 	case "list":
 		return listing(ctx, q.ID)
 	case "get":

@@ -26,14 +26,18 @@ public final class Home extends Activity {
     LinearLayout page;
     TextView alert,live;
     boolean busy,watch,refresh,choosing,small;
-    String pendingId="",pendingName="",stage="";
-    JSONArray vaults;
+    String pendingId="",pendingName="",pendingPath="",stage="";
+    private ArrayList<String> folderIds=new ArrayList<>(),folderNames=new ArrayList<>();
+    private android.window.OnBackInvokedCallback folderBack;
     private int operation;
     private long lastRendered;
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         p=Cloud.data(this);
-        if(state!=null){pendingId=state.getString("id","");pendingName=state.getString("vault","");}
+        if(state!=null){
+            pendingId=state.getString("id","");pendingName=state.getString("vault","");
+            pendingPath=state.getString("cloudPath","");
+        }
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         scroll=new ScrollView(this);
         scroll.setBackgroundColor(BG);scroll.setFillViewport(true);
@@ -58,10 +62,19 @@ public final class Home extends Activity {
             return WindowInsets.CONSUMED;
         });
         setContentView(viewport);
-        route();
+        if(state!=null&&state.containsKey("folderIds")&&p.contains("box")&&!p.getBoolean("expired",false)){
+            folderIds=state.getStringArrayList("folderIds");
+            folderNames=state.getStringArrayList("folderNames");
+            loadFolders(true);
+        }else route();
     }
     @Override protected void onSaveInstanceState(Bundle state){
         super.onSaveInstanceState(state);state.putString("id",pendingId);state.putString("vault",pendingName);
+        state.putString("cloudPath",pendingPath);
+        if(choosing){
+            state.putStringArrayList("folderIds",new ArrayList<>(folderIds));
+            state.putStringArrayList("folderNames",new ArrayList<>(folderNames));
+        }
     }
     @Override protected void onResume(){
         super.onResume();
@@ -83,11 +96,12 @@ public final class Home extends Activity {
     };
     void route(){
         if(!p.contains("box")||p.getBoolean("expired",false)){login();return;}
-        if(p.contains("dest")&&!p.getBoolean("reselect",false))dashboard();else listVaults();
+        if(canReturnToSync())dashboard();else browseDrive();
     }
     @Override public void onBackPressed(){
         if(busy){toast("正在处理，请稍候");return;}
-        if(choosing&&p.contains("dest")&&!p.getBoolean("reselect",false)){dashboard();return;}
+        if(choosing&&!folderIds.isEmpty()){parentFolder();return;}
+        if(choosing&&canReturnToSync()){dashboard();return;}
         if(!watch&&(stage.equals("code")||stage.equals("phone")||stage.equals("sms"))){cancelLogin();return;}
         super.onBackPressed();
     }
@@ -128,6 +142,10 @@ public final class Home extends Activity {
     }
     void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
     void start(String title,String right,Runnable fn,boolean confidential){
+        if(Build.VERSION.SDK_INT>=33&&folderBack!=null){
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(folderBack);
+            folderBack=null;
+        }
         watch=false;choosing=false;stage="";live=null;alert=null;
         if(!Transport.TEST&&confidential)getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -155,7 +173,7 @@ public final class Home extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("知道了",null).show();
     }
     void help(){
-        dialog("登录与同步说明","云笺是独立的第三方工具，与 Apple 和 Obsidian 无隶属关系。\n\n通过 rclone 连接中国大陆 iCloud。需要 Apple 账户主密码和双重认证，不能使用 App 专用密码。密码和验证码不写入文件。会话用 Android 密钥库加密保存，可能具备访问其他 iCloud 数据的权限。请仅在信任本应用时登录。\n\n应用只下载所选仓库，跳过隐藏文件及 .obsidian 设置。手机端的编辑不会上传，云端删除或改名后旧副本会保留。退出登录后会清除本机会话，保留手机上的笔记。\n\n云笺 0.1.0  ·  ARM64");
+        dialog("登录与同步说明","云笺是独立的第三方工具，与 Apple 无隶属关系。\n\n通过 rclone 连接中国大陆 iCloud。需要 Apple 账户主密码和双重认证，不能使用 App 专用密码。密码和验证码不写入文件。会话用 Android 密钥库加密保存，可能具备访问其他 iCloud 数据的权限。请仅在信任本应用时登录。\n\n应用只下载所选文件夹及其子目录中的文件，跳过以点开头的文件和文件夹。手机端的编辑不会上传，云端删除或改名后旧副本会保留。退出登录后会清除本机会话，保留手机上的文件。\n\n云笺 0.1.1  ·  ARM64");
     }
     void hideInput(){
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(scroll.getWindowToken(),0);
@@ -225,7 +243,7 @@ public final class Home extends Activity {
         start("云笺","使用说明",this::help,true);
         art(180);
         centered("连接国区 iCloud",27,TEXT,9,true);
-        centered("将 Obsidian 笔记单向同步到手机",15,MUTED,9,false);
+        centered("将 iCloud 云盘文件单向同步到手机",15,MUTED,9,false);
         LinearLayout group=panel(26);
         EditText account=field(group,"profile","Apple 账户邮箱或手机号",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         divide(group,50);
@@ -257,7 +275,7 @@ public final class Home extends Activity {
         TextView security=text("第三方应用通过 rclone 登录。密码不保存，登录会话加密保存在本机。仅在信任本应用时继续。",13,MUTED,false);
         security.setLineSpacing(px(5),1);security.setPadding(px(4),0,px(4),0);safe.addView(security,new LinearLayout.LayoutParams(0,W,1));add(safe,21);
         if(p.getBoolean("expired",false)){
-            showError("登录已过期，手机上的笔记已保留。");add(action("清除本机会话",this::logout),12);
+            showError("登录已过期，手机上的文件已保留。");add(action("清除本机会话",this::logout),12);
         }
     }
     JSONObject signIn(String op,Object... data)throws Exception{
@@ -272,7 +290,7 @@ public final class Home extends Activity {
         Engine.worker.execute(()->Cloud.reset(getApplicationContext(),false));login();
     }
     void afterLogin(JSONObject r)throws Exception{
-        if(r.has("session")){listVaults();return;}
+        if(r.has("session")){browseDrive();return;}
         start("云笺","返回登录",this::cancelLogin,true);stage=r.getString("stage");
         art(145);centered("双重认证",26,TEXT,12,true);
         if(stage.equals("phone")){
@@ -292,7 +310,7 @@ public final class Home extends Activity {
         makeAlert();
         Runnable send=()->{if(code.length()!=6){showError("请输入完整的 6 位验证码。");return;}
             String value=code.getText().toString();code.setText("");verify(value);};
-        primary("验证并选择仓库",send);done(code,send);
+        primary("验证并选择文件夹",send);done(code,send);
         if(stage.equals("code"))add(action("改用短信验证",()->verify("sms")),10);
     }
     void verify(String answer){
@@ -313,39 +331,81 @@ public final class Home extends Activity {
         }
         group.addView(line,F,W);
     }
-    void listVaults(){
+    boolean canReturnToSync(){
+        return p.contains("dest")&&!p.getBoolean("reselect",false);
+    }
+    void browseDrive(){
         if(Engine.running){toast("请等待本次同步结束。");return;}
-        start("云笺","退出登录",this::logout,false);choosing=true;
-        add(text("选择 Obsidian 仓库",25,TEXT,true),26);
-        add(text("正在读取 iCloud 云盘…",15,MUTED,false),10);
-        execute(()->{
-            Cloud.connect(getApplicationContext());
-            return Cloud.call(getApplicationContext(),"vaults");
-        },r->{vaults=r.optJSONArray("items");picker();},()->{vaults=null;picker();});
+        folderIds.clear();folderNames.clear();
+        loadFolders(true);
     }
-    void picker(){
+    void parentFolder(){
+        int last=folderIds.size()-1;
+        folderIds.remove(last);folderNames.remove(last);
+        loadFolders(false);
+    }
+    String currentPath(){
+        if(folderNames.isEmpty())return "iCloud 云盘";
+        return "iCloud 云盘 / "+String.join(" / ",folderNames);
+    }
+    String currentFolderId(){
+        if(folderIds.isEmpty())return "";
+        return folderIds.get(folderIds.size()-1);
+    }
+    void loadFolders(boolean reconnect){
         start("云笺","退出登录",this::logout,false);choosing=true;
-        add(text("选择 Obsidian 仓库",25,TEXT,true),25);
-        add(text("选择仓库后，请授权一个手机文件夹。云笺会在里面新建单独的笔记目录。",15,MUTED,false),12);
+        if(Build.VERSION.SDK_INT>=33&&(!folderIds.isEmpty()||canReturnToSync())){
+            folderBack=this::onBackPressed;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,folderBack);
+        }
+        add(text("选择同步文件夹",25,TEXT,true),25);
+        add(text(currentPath(),15,MUTED,false),12);
         makeAlert();
-        if(vaults!=null&&vaults.length()>0){
-            LinearLayout group=panel(20);
-            for(int i=0;i<vaults.length();i++){
-                JSONObject a=vaults.optJSONObject(i);if(a==null)continue;
-                String id=a.optString("id"),name=a.optString("name");
-                if(i>0)divide(group,52);
-                if(id.isEmpty()||!Mirror.valid(name)){item(group,"folder",name,"名称或标识不可用",null,null);continue;}
-                item(group,"folder",name,"iCloud 云盘 / Obsidian",()->choose(id,name),null);
-            }
-        }else if(vaults!=null)showError("尚未发现仓库。请确认笔记在 iCloud 云盘的 Obsidian 文件夹中。");
-        add(action("重新读取仓库",this::listVaults),16);
-        if(p.contains("dest")&&!p.getBoolean("reselect",false))add(action("返回当前仓库",this::dashboard),4);
+        String parent=currentFolderId();
+        execute(()->Cloud.folders(getApplicationContext(),parent,reconnect),
+            r->picker(r.optJSONArray("items")),()->picker(null));
     }
-    void choose(String id,String name){
+    void picker(JSONArray folders){
+        if(!folderIds.isEmpty()){
+            String id=currentFolderId(),name=folderNames.get(folderNames.size()-1);
+            if(folders!=null){
+                if(Mirror.valid(name))primary("同步此文件夹",()->choose(id,name,currentPath()));
+                else showError("手机不支持此文件夹名称，请选择其他文件夹。");
+            }
+            add(action("返回上一级",this::parentFolder),6);
+        }
+        if(folders!=null){
+            LinearLayout group=null;
+            for(int i=0;i<folders.length();i++){
+                JSONObject a=folders.optJSONObject(i);if(a==null)continue;
+                String id=a.optString("id"),name=a.optString("name");
+                if(group==null)group=panel(14);else divide(group,52);
+                if(a.isNull("name")||name.isEmpty()){
+                    item(group,"folder","未命名文件夹","名称不可用",null,null);continue;
+                }
+                if(a.isNull("id")||id.isEmpty()||folderIds.contains(id)){
+                    item(group,"folder",name,"无法打开此文件夹",null,null);continue;
+                }
+                item(group,"folder",name,"",()->{
+                    folderIds.add(id);folderNames.add(name);loadFolders(false);
+                },null);
+            }
+            if(group==null){
+                String empty="没有子文件夹。";
+                if(folderIds.isEmpty())empty="iCloud 云盘中暂无可选文件夹。";
+                centered(empty,14,MUTED,20,false);
+            }
+        }
+        add(action("重新读取",()->loadFolders(true)),16);
+        if(canReturnToSync())add(action("返回同步主页",this::dashboard),4);
+    }
+    void choose(String id,String name,String path){
         if(Engine.running){toast("同步进行中，请稍后再试。");return;}
-        pendingId=id;pendingName=name;
+        if(id.isEmpty()||!Mirror.valid(name)){showError("请重新选择云端文件夹。");return;}
+        pendingId=id;pendingName=name;pendingPath=path;
         if(id.equals(p.getString("id",""))&&p.contains("dest")&&!p.getBoolean("repick",false)&&choosing){
-            p.edit().remove("reselect").remove("result").putBoolean("auto",true).apply();
+            p.edit().putString("name",name).putString("cloudPath",path).remove("reselect").remove("result").putBoolean("auto",true).apply();
             Engine.schedule(this);dashboard();autoFirst();return;
         }
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -359,12 +419,12 @@ public final class Home extends Activity {
         super.onActivityResult(code,result,data);
         if(code!=118)return;
         if(result!=RESULT_OK||data==null||data.getData()==null){showError("已取消文件夹授权，未更改同步位置。");return;}
-        if(Engine.running||pendingId.isEmpty()){toast("请重新选择仓库");return;}
-        String id=pendingId,name=pendingName;Uri tree=data.getData();
+        if(Engine.running||pendingId.isEmpty()){toast("请重新选择云端文件夹");return;}
+        String id=pendingId,name=pendingName,path=pendingPath;Uri tree=data.getData();
         busy=true;
         Engine.worker.execute(()->{
             try{
-                Mirror.bind(getApplicationContext(),tree,id,name);
+                Mirror.bind(getApplicationContext(),tree,id,name,path);
                 Engine.main.post(()->{
                     Engine.schedule(getApplicationContext());
                     if(!isDestroyed()){busy=false;dashboard();autoFirst();}
@@ -384,7 +444,7 @@ public final class Home extends Activity {
     }
     void confirmTransfer(){
         if(Engine.running||!Engine.metered(this)){runManual();return;}
-        new AlertDialog.Builder(this).setTitle("使用当前网络？").setMessage("当前网络按流量计费，本次同步可能下载图片和其他附件。")
+        new AlertDialog.Builder(this).setTitle("使用当前网络？").setMessage("当前网络按流量计费，本次同步可能下载较大的文件。")
             .setPositiveButton("继续同步",(d,i)->runManual()).setNegativeButton("取消",null).show();
     }
     void toggle(LinearLayout group,String mark,String title,String key){
@@ -410,6 +470,8 @@ public final class Home extends Activity {
         start("云笺","使用说明",this::help,false);
         watch=true;refresh=Engine.running;stage=p.getString("result","");lastRendered=p.getLong("last",0);
         String name=p.getString("name",""),folder=p.getString("relative","");
+        // Older bindings stored only the name of a direct child of Obsidian.
+        String cloudPath=p.getString("cloudPath","iCloud 云盘 / Obsidian / "+name);
         art(109);centered(name,25,TEXT,6,true);
         String status="准备同步";
         int color=MUTED;
@@ -422,14 +484,16 @@ public final class Home extends Activity {
         if(p.getBoolean("expired",false)){
             primary("重新登录",this::login);
         }else if(p.getBoolean("repick",false)){
-            primary("授权手机文件夹",()->choose(p.getString("id",""),name));
+            primary("授权手机文件夹",()->choose(p.getString("id",""),name,cloudPath));
         }else{
             String title="立即同步";if(refresh)title="停止本次同步";
             primary(title,this::confirmTransfer);
         }
         if(!p.getString("details","").isEmpty())add(action("查看未更新的文件",()->dialog("保留本地文件，最多显示 25 项",p.getString("details",""))),4);
         LinearLayout location=panel(16);
-        item(location,"folder","手机目录",folder,()->dialog("在 Obsidian 中打开","首次打开 Obsidian 时，选择「使用现有仓库」→「此设备」，再选择内部存储中的\n\n"+folder+"\n\n请避免在这份副本上编辑。手机上的修改不会上传。"),null);
+        item(location,"folder","云端目录",cloudPath,null,null);
+        divide(location,51);
+        item(location,"folder","手机目录",folder,()->dialog("查看本地文件","在文件管理器中打开内部存储中的\\n\\n"+folder+"\\n\\n手机上的修改不会上传。"),null);
         if(Engine.eligible(p)){
         LinearLayout sync=panel(12);
         toggle(sync,"ok","自动同步","auto");
@@ -444,13 +508,13 @@ public final class Home extends Activity {
         }
         centered("仅从 iCloud 下载，手机上的改动不会上传。",13,MUTED,14,false);
         LinearLayout foot=row();
-        if(Engine.eligible(p))foot.addView(action("切换仓库",this::listVaults),new LinearLayout.LayoutParams(0,W,1));
+        if(Engine.eligible(p))foot.addView(action("切换文件夹",this::browseDrive),new LinearLayout.LayoutParams(0,W,1));
         foot.addView(action("退出登录",this::logout),new LinearLayout.LayoutParams(0,W,1));
         add(foot,5);
     }
     void logout(){
         if(Engine.running){toast("请先停止本次同步。");return;}
-        new AlertDialog.Builder(this).setTitle("退出登录？").setMessage("将关闭定时同步并清除本机登录会话。已下载的笔记会保留。")
+        new AlertDialog.Builder(this).setTitle("退出登录？").setMessage("将关闭定时同步并清除本机登录会话。已下载的文件会保留。")
             .setPositiveButton("退出登录",(d,i)->{
                 if(Engine.running){toast("请先停止本次同步。");return;}
                 String grant=p.getString("tree","");
@@ -460,7 +524,7 @@ public final class Home extends Activity {
                     getApplicationContext().deleteDatabase("history.db");
                     Mirror.release(getApplicationContext(),grant);
                 });
-                vaults=null;pendingId="";pendingName="";login();
+                folderIds.clear();folderNames.clear();pendingId="";pendingName="";pendingPath="";login();
             }).setNegativeButton("取消",null).show();
     }
 }

@@ -12,7 +12,7 @@ public final class ManualService extends Service {
         manager.createNotificationChannel(new NotificationChannel(channel,"同步进度",NotificationManager.IMPORTANCE_LOW));
         PendingIntent pi=PendingIntent.getActivity(this,1,new Intent(this,Home.class),PendingIntent.FLAG_IMMUTABLE);
         Notification n=new Notification.Builder(this,channel).setSmallIcon(R.drawable.sync)
-            .setContentTitle("正在同步笔记").setContentText("从 iCloud 下载到手机")
+            .setContentTitle("正在同步文件").setContentText("从 iCloud 下载到手机")
             .setContentIntent(pi).setOngoing(true).setProgress(0,0,true).build();
         startForeground(118,n);
         if(current!=null)return START_NOT_STICKY;

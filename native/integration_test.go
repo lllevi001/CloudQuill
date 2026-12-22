@@ -17,7 +17,7 @@ import (
 )
 
 // No remote network calls or account credentials. Exercise the rclone JSON adapter over loopback.
-func TestVault(t *testing.T) {
+func TestDriveFolders(t *testing.T) {
 	var docCalls int
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,8 +26,19 @@ func TestVault(t *testing.T) {
 		case "/retrieveItemDetailsInFolders":
 			b, _ := io.ReadAll(r.Body)
 			switch {
-			case strings.Contains(string(b), "CloudDocs"):
-				fmt.Fprint(w, `[{"status":"OK","items":[{"type":"APP_LIBRARY","name":"Obsidian","drivewsid":"app"}]}]`)
+			case strings.Contains(string(b), "FOLDER::com.apple.CloudDocs::root"):
+				fmt.Fprint(w, `[{"status":"OK","items":[
+					{"type":"FOLDER","name":"工作","drivewsid":"work"},
+					{"type":"APP_LIBRARY","name":"Obsidian","drivewsid":"app"},
+					{"type":"APP_CONTAINER","name":"Pages","drivewsid":"pages"},
+					{"type":"FOLDER","name":".hidden","drivewsid":"hidden"},
+					{"type":"FILE","name":"文档","drivewsid":"file"}]}]`)
+			case strings.Contains(string(b), "work"):
+				fmt.Fprint(w, `[{"status":"OK","items":[{"type":"FOLDER","name":"资料","drivewsid":"docs"}]}]`)
+			case strings.Contains(string(b), "docs"):
+				fmt.Fprint(w, `[{"status":"OK","items":[{"type":"FILE","name":"说明","extension":"txt","drivewsid":"FILE::com.apple.CloudDocs::sample","size":5}]}]`)
+			case strings.Contains(string(b), "pages"):
+				fmt.Fprint(w, `[{"status":"OK","items":[]}]`)
 			case strings.Contains(string(b), "app"):
 				fmt.Fprint(w, `[{"status":"OK","items":[{"type":"FOLDER","name":"笔记","drivewsid":"vault"}]}]`)
 			case strings.Contains(string(b), "vault"):
@@ -36,6 +47,10 @@ func TestVault(t *testing.T) {
 				t.Error("unexpected directory")
 				w.WriteHeader(400)
 			}
+		case "/ws/com.apple.CloudDocs/download/by_id":
+			fmt.Fprintf(w, `{"data_token":{"url":%q}}`, srv.URL+"/text")
+		case "/text":
+			fmt.Fprint(w, "hello")
 		case "/ws/iCloud.md.obsidian/download/by_id":
 			docCalls++
 			if r.URL.Query().Get("document_id") == "sample" {
@@ -77,8 +92,31 @@ func TestVault(t *testing.T) {
 		t.Fatal(e)
 	}
 	ctx := context.Background()
-	v := vaults(ctx)["items"].([]result)
-	if len(v) != 1 || v[0]["name"] != "笔记" {
+	root := dispatch(request{Op: "folders"})["items"].([]result)
+	if len(root) != 3 || root[0]["name"] != "工作" || root[1]["name"] != "Obsidian" || root[2]["name"] != "Pages" {
+		t.Fatal("root folders", root)
+	}
+	work := dispatch(request{Op: "folders", ID: root[0]["id"].(string)})["items"].([]result)
+	if len(work) != 1 || work[0]["name"] != "资料" || work[0]["id"] != "docs" {
+		t.Fatal("nested folder", work)
+	}
+	for _, id := range []string{"docs", "pages", "vault"} {
+		if items := folders(ctx, id)["items"].([]result); len(items) != 0 {
+			t.Fatal("expected no visible subfolders", id, items)
+		}
+	}
+	docs := listing(ctx, "docs")["items"].([]result)
+	if len(docs) != 1 || docs[0]["name"] != "说明.txt" || docs[0]["dir"] != false {
+		t.Fatal("ordinary files", docs)
+	}
+	if download(ctx, request{ID: docs[0]["id"].(string), Size: docs[0]["size"].(int64)})["ok"] != true {
+		t.Fatal("ordinary download")
+	}
+	if content, e := os.ReadFile(filepath.Join(cache, "incoming")); e != nil || string(content) != "hello" {
+		t.Fatal("ordinary content")
+	}
+	v := folders(ctx, "app")["items"].([]result)
+	if len(v) != 1 || v[0]["name"] != "笔记" || v[0]["id"] != "vault" {
 		t.Fatal("vault")
 	}
 	rows := listing(ctx, "vault")["items"].([]result)
